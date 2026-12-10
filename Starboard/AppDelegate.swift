@@ -103,6 +103,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let panel { self?.remove(panel) }
         }
         model.onMove = { [weak panel] dx, dy in panel?.move(dx: dx, dy: dy) }
+        model.onAcknowledge = { [weak self, weak model] username in
+            // What was seen on one panel was seen on every panel showing that account.
+            for panel in self?.panels ?? [] where panel.model !== model {
+                panel.model.takeSeen(ifAccount: username)
+            }
+        }
         panels.append(panel)
         keepApart(panel)
         save()

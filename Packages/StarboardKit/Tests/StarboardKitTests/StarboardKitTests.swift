@@ -72,6 +72,22 @@ private func repo(_ name: String, stars: Int, forks: Int = 0, fork: Bool = false
     )
 }
 
+/// A repository list in GitHub's JSON shape, from repos with the counts a test chooses.
+private func json(_ repos: [Repo]) -> String {
+    "[" + repos.map {
+        "{\"name\":\"\($0.name)\",\"stargazers_count\":\($0.stars),\"forks_count\":\($0.forks),\"fork\":\($0.isFork),\"html_url\":\"\($0.url.absoluteString)\"}"
+    }.joined(separator: ",") + "]"
+}
+
+/// Fetches `ada` as a refresh would and returns what was shown, or nil when nothing was.
+private func refresh(_ repos: [Repo], loader: AccountLoader) async -> AccountSnapshot? {
+    reply(200, [:], json(repos))
+    guard case .ready(let snapshot, isStale: false) = await loader.state(username: "ada") else { return nil }
+    return snapshot
+}
+
+private var nothing: SeenCounts { SeenCounts(stars: 0, forks: 0) }
+
 private final class MemoryStore: SnapshotStore, @unchecked Sendable {
     var snapshots: [String: AccountSnapshot] = [:]
 
@@ -234,6 +250,126 @@ struct StarboardKitTests {
         let snapshot = AccountSnapshot(username: "ada", repos: [repo("moonshot", stars: 8)], fetchedAt: fetchedAt)
         #expect(state == .ready(snapshot, isStale: false))
         #expect(store.snapshot(forUsername: "ada") == snapshot)
+    }
+
+    @Test
+    func aRecordSavedBeforeCountsWereKeptStillLoads() async throws {
+        // The first version kept no seen counts.
+        let saved = Data(
+            #"{"username":"ada","repos":[{"name":"moonshot","stars":8,"forks":0,"isFork":false,"url":"https://github.com/ada/moonshot"}],"fetchedAt":0}"#.utf8
+        )
+        let defaults = UserDefaults(suiteName: "social.selin.starboard.tests.\(UUID())")!
+        defaults.set(saved, forKey: "snapshot.ada")
+        let store = UserDefaultsSnapshotStore(defaults: defaults)
+        let loader = AccountLoader(client: makeClient(), store: store)
+
+        let record = try #require(store.snapshot(forUsername: "ada"))
+        #expect(record.unseen(for: record.repos[0]) == nothing, "nothing in the old record is news")
+
+        // The first fetch after the update starts the record from what it finds.
+        let grown = repo("moonshot", stars: 12)
+        let shown = await refresh([grown], loader: loader)
+        #expect(shown?.unseen(for: grown) == nothing)
+        let later = await refresh([repo("moonshot", stars: 13)], loader: loader)
+        #expect(later?.unseen(for: repo("moonshot", stars: 13)) == SeenCounts(stars: 1, forks: 0))
+    }
+
+    @Test
+    func whatIsGainedSinceTheLastFetchIsNews() async {
+        let loader = AccountLoader(client: makeClient(), store: MemoryStore())
+        let moonshot = repo("moonshot", stars: 8, forks: 1)
+
+        let first = await refresh([moonshot], loader: loader)
+        #expect(first?.unseen(for: moonshot) == nothing, "the first fetch has nothing older to compare with")
+
+        let grown = repo("moonshot", stars: 11, forks: 2)
+        let second = await refresh([grown], loader: loader)
+        #expect(second?.unseen(for: grown) == SeenCounts(stars: 3, forks: 1))
+    }
+
+    @Test
+    func countsThatWentDownAreNotNews() async {
+        let loader = AccountLoader(client: makeClient(), store: MemoryStore())
+        _ = await refresh([repo("moonshot", stars: 8)], loader: loader)
+
+        let lower = repo("moonshot", stars: 5)
+        #expect(await refresh([lower], loader: loader)?.unseen(for: lower) == nothing)
+        let partly = repo("moonshot", stars: 7)
+        let partway = await refresh([partly], loader: loader)
+        #expect(partway?.unseen(for: partly) == nothing, "only what climbs past the old counts is news")
+        let past = repo("moonshot", stars: 9)
+        #expect(await refresh([past], loader: loader)?.unseen(for: past) == SeenCounts(stars: 1, forks: 0))
+    }
+
+    @Test
+    func aRepositoryIsSeenOnceItIsOpened() async {
+        let store = MemoryStore()
+        let loader = AccountLoader(client: makeClient(), store: store)
+        _ = await refresh([repo("moonshot", stars: 5)], loader: loader)
+
+        let grown = repo("moonshot", stars: 8)
+        let shown = await refresh([grown], loader: loader)
+        #expect(shown?.unseen(for: grown) == SeenCounts(stars: 3, forks: 0))
+
+        loader.acknowledge(grown, username: "ada")
+
+        #expect(loader.seenCounts(username: "ada") == ["moonshot": SeenCounts(stars: 8, forks: 0)])
+        #expect(store.snapshot(forUsername: "ada")?.repos == [grown], "the counts are left as the fetch found them")
+        // The next fetch brings the same numbers, and they are not news again.
+        let again = await refresh([grown], loader: loader)
+        #expect(again?.unseen(for: grown) == nothing)
+        let oneMore = repo("moonshot", stars: 9)
+        #expect(await refresh([oneMore], loader: loader)?.unseen(for: oneMore) == SeenCounts(stars: 1, forks: 0))
+    }
+
+    @Test
+    func countsSeenWhileAPictureDownloadsStaySeen() async {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let loader = AccountLoader(client: makeClient(), store: MemoryStore())
+        _ = await refresh([repo("moonshot", stars: 5), repo("clipboard", stars: 2)], loader: loader)
+        let moonshot = repo("moonshot", stars: 8)
+        let clipboard = repo("clipboard", stars: 5)
+        // The user opens moonshot while the next fetch is waiting for the profile picture.
+        StubURLProtocol.handler = { request in
+            if isPictureRequest(request) {
+                loader.acknowledge(moonshot, username: "ada")
+                return (200, [:], png)
+            }
+            return (200, [:], Data(json([moonshot, clipboard]).utf8))
+        }
+
+        let state = await loader.state(username: "ada")
+
+        #expect(state.snapshot?.unseen(for: moonshot) == nothing, "what was seen on the way is not news")
+        #expect(state.snapshot?.unseen(for: clipboard) == SeenCounts(stars: 3, forks: 0), "and what was not seen still is")
+    }
+
+    @Test
+    func aNewRepositoryStartsSeenAndOneThatIsGoneIsForgotten() async {
+        let loader = AccountLoader(client: makeClient(), store: MemoryStore())
+        _ = await refresh([repo("moonshot", stars: 5)], loader: loader)
+        loader.acknowledge(repo("moonshot", stars: 5), username: "ada")
+
+        let clipboard = repo("clipboard", stars: 2)
+        let both = await refresh([repo("moonshot", stars: 5), clipboard], loader: loader)
+        #expect(both?.unseen(for: clipboard) == nothing, "a repository new to the list is not news")
+
+        let alone = await refresh([repo("clipboard", stars: 3)], loader: loader)
+        #expect(alone?.unseen(for: repo("clipboard", stars: 3)) == SeenCounts(stars: 1, forks: 0))
+        #expect(alone?.seen == ["clipboard": SeenCounts(stars: 2, forks: 0)], "what was seen is kept, and what left the list is forgotten")
+    }
+
+    @Test
+    func seenCountsLastFromOneLaunchToTheNext() throws {
+        let defaults = UserDefaults(suiteName: "social.selin.starboard.tests.\(UUID())")!
+        var snapshot = AccountSnapshot(username: "ada", repos: [repo("moonshot", stars: 8)], fetchedAt: .now)
+        snapshot.acknowledge(repo("moonshot", stars: 6))
+        UserDefaultsSnapshotStore(defaults: defaults).save(snapshot)
+
+        let loaded = try #require(UserDefaultsSnapshotStore(defaults: defaults).snapshot(forUsername: "ada"))
+
+        #expect(loaded == snapshot)
+        #expect(loaded.unseen(for: loaded.repos[0]) == SeenCounts(stars: 2, forks: 0))
     }
 
     @Test

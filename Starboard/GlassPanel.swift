@@ -22,6 +22,9 @@ final class PanelModel {
     var onAdd: (@MainActor () -> Void)?
     var onRemove: (@MainActor () -> Void)?
     var onMove: (@MainActor (CGFloat, CGFloat) -> Void)?
+    /// Runs when a repository is opened from the panel, with the account it belongs to: another panel
+    /// showing the same account shows the same news.
+    var onAcknowledge: (@MainActor (String) -> Void)?
 
     init(settings: PanelSettings, loader: AccountLoader) {
         self.settings = settings
@@ -36,6 +39,24 @@ final class PanelModel {
         state = await loader.state(username: settings.username)
         onLoad?()
     }
+
+    /// A repository was opened from the panel, so what it has gained has been seen. It stays seen
+    /// through later refreshes and launches.
+    func acknowledge(_ repo: Repo) {
+        guard case .ready(var snapshot, let isStale) = state else { return }
+        snapshot.acknowledge(repo)
+        loader.acknowledge(repo, username: snapshot.username)
+        withAnimation(.snappy) { state = .ready(snapshot, isStale: isStale) }
+        onAcknowledge?(snapshot.username)
+    }
+
+    /// Takes the news that was seen on another panel showing the same account.
+    func takeSeen(ifAccount username: String) {
+        guard case .ready(var snapshot, let isStale) = state, snapshot.username == username,
+              let seen = loader.seenCounts(username: username) else { return }
+        snapshot.seen = AccountSnapshot.carrying(seen, into: snapshot.repos)
+        withAnimation(.snappy) { state = .ready(snapshot, isStale: isStale) }
+    }
 }
 
 /// What a glass panel shows: the account laid out as a system widget would be, in a panel's size.
@@ -47,7 +68,8 @@ struct PanelContent: View {
             state: model.state,
             selection: model.settings.selection,
             family: model.settings.size.family,
-            editHint: Strings.panelEditHint
+            editHint: Strings.panelEditHint,
+            onAcknowledge: { model.acknowledge($0) }
         )
         .padding(RepoWidgetView.contentMargin)
         // The panel's window sets the size, and the content fills it.

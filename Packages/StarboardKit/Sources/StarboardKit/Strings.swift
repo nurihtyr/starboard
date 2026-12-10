@@ -18,6 +18,14 @@ public enum Strings {
 
     public static var staleLabel: String { pick("Sayılar eski, GitHub'a ulaşılamadı", "Numbers are stale, GitHub was unreachable") }
 
+    public static func newStars(_ count: Int) -> String {
+        pick("\(count.formatted()) yeni yıldız", count == 1 ? "1 new star" : "\(count.formatted()) new stars")
+    }
+
+    public static func newForks(_ count: Int) -> String {
+        pick("\(count.formatted()) yeni fork", count == 1 ? "1 new fork" : "\(count.formatted()) new forks")
+    }
+
     public static func repoCount(_ count: Int) -> String {
         pick("\(count.formatted()) depo", count == 1 ? "1 repo" : "\(count.formatted()) repos")
     }

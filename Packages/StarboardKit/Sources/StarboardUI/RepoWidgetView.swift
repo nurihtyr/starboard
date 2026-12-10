@@ -14,12 +14,21 @@ public struct RepoWidgetView: View {
     private let family: WidgetFamily
     /// What to tell the user to do before any account is chosen.
     private let editHint: String
+    /// Runs when a repository is opened from the panel, which marks its news as seen.
+    private let onAcknowledge: (@MainActor (Repo) -> Void)?
 
-    public init(state: AccountState, selection: RepoSelection, family: WidgetFamily, editHint: String) {
+    public init(
+        state: AccountState,
+        selection: RepoSelection,
+        family: WidgetFamily,
+        editHint: String,
+        onAcknowledge: (@MainActor (Repo) -> Void)? = nil
+    ) {
         self.state = state
         self.selection = selection
         self.family = family
         self.editHint = editHint
+        self.onAcknowledge = onAcknowledge
     }
 
     /// The size of a panel showing this state. Its height follows the number of rows: six rows fill
@@ -50,7 +59,13 @@ public struct RepoWidgetView: View {
             case .unconfigured:
                 MessageView(symbol: "square.and.pencil", text: editHint)
             case .ready(let snapshot, let isStale):
-                AccountView(snapshot: snapshot, selection: selection, isStale: isStale, family: family)
+                AccountView(
+                    snapshot: snapshot,
+                    selection: selection,
+                    isStale: isStale,
+                    family: family,
+                    onAcknowledge: onAcknowledge
+                )
             case .failed(let failure):
                 MessageView(symbol: "exclamationmark.triangle", text: Strings.failure(failure))
             }
@@ -96,6 +111,15 @@ struct PanelMeasures {
     /// The summary line only the large size has room for.
     var summaryHeight: CGFloat { isLarge ? 20 : 0 }
 
+    /// How the capsule marking new stars or forks is drawn. It stays shorter than a row's text.
+    var notice: NoticeStyle {
+        switch family {
+        case .systemLarge: .large
+        case .systemSmall: .small
+        default: .medium
+        }
+    }
+
     /// Everything in a panel of this size that is not a row: the margins, the header and the summary.
     var fixedHeight: CGFloat {
         2 * RepoWidgetView.contentMargin + headerHeight + headerPadding + summaryHeight
@@ -121,6 +145,23 @@ struct PanelMeasures {
     }
 }
 
+/// How the capsule marking new stars or forks is drawn at one size.
+struct NoticeStyle {
+    let textSize: CGFloat
+    /// The capsule's height. It stays under the height of a row's text, so a row with a capsule is as
+    /// tall as one without.
+    let height: CGFloat
+    /// How far the capsule's text keeps from its ends.
+    let inset: CGFloat
+    /// The small size has no room beside its counts, so its capsule takes the place of the symbol and
+    /// sits close up against the number: a wide one would leave no room for the repository's name.
+    let replacesSymbol: Bool
+
+    static let large = NoticeStyle(textSize: 9.5, height: 15, inset: 3.5, replacesSymbol: false)
+    static let medium = NoticeStyle(textSize: 8, height: 11.5, inset: 3, replacesSymbol: false)
+    static let small = NoticeStyle(textSize: 7.5, height: 11, inset: 2, replacesSymbol: true)
+}
+
 /// A configured account. Every size shows the same header and the same columns: each repository's
 /// place, its name, and its stars and forks. Only how many rows fit differs.
 private struct AccountView: View {
@@ -128,6 +169,8 @@ private struct AccountView: View {
     let selection: RepoSelection
     let isStale: Bool
     let family: WidgetFamily
+    /// Runs when a repository is opened, which marks its news as seen.
+    var onAcknowledge: (@MainActor (Repo) -> Void)?
 
     private var measures: PanelMeasures { PanelMeasures(family: family) }
 
@@ -241,11 +284,14 @@ private struct AccountView: View {
         .padding(.bottom, measures.headerPadding)
     }
 
-    /// Each cell opens the repository. A link tints its label blue, so the cells draw themselves instead.
+    /// Each cell opens the repository, which marks its news as seen too. A link tints its label blue,
+    /// so the cells draw themselves instead.
     private func row(_ repo: Repo, rank: Int) -> some View {
-        GridRow {
+        let unseen = snapshot.unseen(for: repo)
+        let open: @MainActor () -> Void = { onAcknowledge?(repo) }
+        return GridRow {
             RankLabel(rank: rank, diameter: rankDiameter, textSize: rankTextSize)
-            RepoLink(url: repo.url) {
+            RepoLink(url: repo.url, onOpen: open) {
                 Text(verbatim: repo.name)
                     .font(rowFont)
                     .lineLimit(1)
@@ -253,24 +299,55 @@ private struct AccountView: View {
                     // The name takes whatever the counts leave, so they line up at the right edge.
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            RepoLink(url: repo.url) { CountLabel(value: repo.stars, symbol: "star.fill", font: countFont, symbolSize: symbolSize, short: isSmall) }
-                .gridColumnAlignment(.trailing)
-                .fixedSize()
-            RepoLink(url: repo.url) { CountLabel(value: repo.forks, symbol: "arrow.triangle.branch", font: countFont, symbolSize: symbolSize, short: isSmall) }
-                .gridColumnAlignment(.trailing)
-                .fixedSize()
+            RepoLink(url: repo.url, onOpen: open) {
+                CountLabel(
+                    value: repo.stars,
+                    symbol: "star.fill",
+                    font: countFont,
+                    symbolSize: symbolSize,
+                    short: isSmall,
+                    increase: news(unseen.stars, said: Strings.newStars(unseen.stars))
+                )
+            }
+            .gridColumnAlignment(.trailing)
+            .fixedSize()
+            RepoLink(url: repo.url, onOpen: open) {
+                CountLabel(
+                    value: repo.forks,
+                    symbol: "arrow.triangle.branch",
+                    font: countFont,
+                    symbolSize: symbolSize,
+                    short: isSmall,
+                    increase: news(unseen.forks, said: Strings.newForks(unseen.forks))
+                )
+            }
+            .gridColumnAlignment(.trailing)
+            .fixedSize()
         }
+    }
+
+    /// The capsule marking what a count has gained, or nothing when it has gained nothing.
+    private func news(_ amount: Int, said label: String) -> NewCount? {
+        guard amount > 0 else { return nil }
+        return NewCount(amount: amount, style: measures.notice, short: isSmall, label: label)
     }
 }
 
 /// `content` with a see-through link laid over it, which keeps the content's own colors.
 private struct RepoLink<Content: View>: View {
     let url: URL
+    /// Runs as the link is followed, before the repository opens.
+    var onOpen: @MainActor () -> Void = {}
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        content()
+        let open = onOpen
+        return content()
             .overlay { Link(destination: url) { Color.clear } }
+            .environment(\.openURL, OpenURLAction { _ in
+                open()
+                return .systemAction
+            })
     }
 }
 

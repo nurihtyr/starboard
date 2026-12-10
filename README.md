@@ -15,6 +15,7 @@ macOS gives a desktop widget a background of its own, so a widget can't show the
 - Lists any account's public repositories, most-starred first, with each one's stars and forks.
 - Comes in three sizes. A card's height follows the number of repositories, so a short list leaves no empty space.
 - Asks GitHub every 15 minutes, and keeps showing the last numbers when GitHub can't be reached.
+- Marks the stars and forks a repository has gained since you last looked, in green, until you open it.
 - Reads public data only: no login, no token.
 - Speaks Turkish and English, following the system language.
 
@@ -47,7 +48,7 @@ The app itself is in `Starboard/`. Everything it draws, and the code that talks 
 
 ## Türkçe
 
-Starboard, herkese açık bir GitHub hesabının yıldız ve fork sayılarını macOS masaüstünde Liquid Glass kartlar olarak gösterir. Menü çubuğundaki yıldıza tıklayıp **Yeni Panel**'i seçin ve bir GitHub kullanıcı adı girin. Panel, boş bir yerinden tutularak taşınır; üzerine sağ tıklayınca hesabı düzenleme, boyut, taşıma ve kaldırma seçenekleri çıkar. GitHub'a giriş gerekmez, yalnızca herkese açık veriler okunur. Derlemek için yukarıdaki adımları izleyin.
+Starboard, herkese açık bir GitHub hesabının yıldız ve fork sayılarını macOS masaüstünde Liquid Glass kartlar olarak gösterir. Menü çubuğundaki yıldıza tıklayıp **Yeni Panel**'i seçin ve bir GitHub kullanıcı adı girin. Panel, boş bir yerinden tutularak taşınır; üzerine sağ tıklayınca hesabı düzenleme, boyut, taşıma ve kaldırma seçenekleri çıkar. GitHub'a giriş gerekmez, yalnızca herkese açık veriler okunur. Bir deponun yeni kazandığı yıldız ve fork sayıları, depoyu açana kadar yeşil işaretle gösterilir. Derlemek için yukarıdaki adımları izleyin.
 
 ## License
 

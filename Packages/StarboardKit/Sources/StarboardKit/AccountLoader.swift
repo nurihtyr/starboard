@@ -73,6 +73,9 @@ public struct AccountLoader: Sendable {
             if snapshot.avatarPNG == nil {
                 snapshot.avatarPNG = await client.avatar(username: username)
             }
+            // Read again here, with no waiting before the save: something seen while the picture was on
+            // its way must not come back as news.
+            snapshot.seen = AccountSnapshot.carrying(store.snapshot(forUsername: username)?.seen ?? [:], into: repos)
             store.save(snapshot)
             return .ready(snapshot, isStale: false)
         } catch {
@@ -85,5 +88,18 @@ public struct AccountLoader: Sendable {
             }
             return .failed(failure)
         }
+    }
+
+    /// Records that the user has seen a repository. Only the saved record changes: its counts stay as
+    /// the last fetch left them.
+    public func acknowledge(_ repo: Repo, username: String) {
+        guard var snapshot = store.snapshot(forUsername: username) else { return }
+        snapshot.acknowledge(repo)
+        store.save(snapshot)
+    }
+
+    /// What the user has seen of an account, for a panel that keeps the account without having saved it.
+    public func seenCounts(username: String) -> [String: SeenCounts]? {
+        store.snapshot(forUsername: username)?.seen
     }
 }

@@ -194,11 +194,36 @@ let busy = AccountSnapshot(
     fetchedAt: Date(timeIntervalSince1970: 0)
 )
 let empty = AccountSnapshot(username: "octocat", repos: [], fetchedAt: Date(timeIntervalSince1970: 0))
+/// The quiet account with news: what its repositories have gained since the user looked, which a panel
+/// marks in green. Only some of them gained something. A repository with no entry here is seen as it is.
+let lively = AccountSnapshot(
+    username: quiet.username,
+    repos: quiet.repos,
+    fetchedAt: quiet.fetchedAt,
+    avatarPNG: quiet.avatarPNG,
+    seen: [
+        "atlas-cli": SeenCounts(stars: 5, forks: 0),
+        "notebook": SeenCounts(stars: 6, forks: 0),
+        "pomodoro": SeenCounts(stars: 3, forks: 0),
+        "homebrew-tap": SeenCounts(stars: 0, forks: 0),
+    ]
+)
+/// The busy account with news, which leaves a capsule and a repository's name the least room.
+let bustling = AccountSnapshot(
+    username: busy.username,
+    repos: busy.repos,
+    fetchedAt: busy.fetchedAt,
+    seen: [
+        "analytical-engine": SeenCounts(stars: 194_507, forks: 56_210),
+        "notes": SeenCounts(stars: 13_048, forks: 2_369),
+        "sketches": SeenCounts(stars: 90, forks: 16),
+    ]
+)
 let soon = Date().addingTimeInterval(1_800)
 let families: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge]
 
 for scheme in [ColorScheme.light, .dark] {
-    let rows = [quiet, busy].map { snapshot in
+    let rows = [quiet, busy, lively, bustling].map { snapshot in
         families.map { render(.ready(snapshot, isStale: false), family: $0, scheme: scheme) }
     }
     try sheet(rows, file: "sheet-\(scheme == .dark ? "dark" : "light")")
