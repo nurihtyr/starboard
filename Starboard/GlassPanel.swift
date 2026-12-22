@@ -47,7 +47,10 @@ struct PanelContent: View {
             state: model.state,
             selection: model.settings.selection,
             family: model.settings.size.family,
-            editHint: Strings.panelEditHint
+            editHint: Strings.panelEditHint,
+            onHideRepo: { name in
+                model.settings.hiddenRepos.insert(name)
+            }
         )
         .padding(RepoWidgetView.contentMargin)
         // The panel's window sets the size, and the content fills it.
@@ -61,6 +64,31 @@ struct PanelContent: View {
         Menu(Strings.menuSize) {
             ForEach(PanelSettings.Size.allCases, id: \.self) { size in
                 Button(Strings.panelSize(size)) { model.settings.size = size }
+            }
+        }
+        Menu(Strings.menuSortBy) {
+            ForEach(RepoSortOrder.allCases, id: \.self) { order in
+                Button {
+                    model.settings.sortOrder = order
+                } label: {
+                    if model.settings.sortOrder == order {
+                        Label(Strings.sortOrder(order), systemImage: "checkmark")
+                    } else {
+                        Text(Strings.sortOrder(order))
+                    }
+                }
+            }
+        }
+        Toggle(Strings.menuShowForks, isOn: Binding(
+            get: { model.settings.includeForks },
+            set: { model.settings.includeForks = $0 }
+        ))
+        Button(model.settings.isLocked ? Strings.menuUnlockPosition : Strings.menuLockPosition) {
+            model.settings.isLocked.toggle()
+        }
+        if !model.settings.hiddenRepos.isEmpty {
+            Button(Strings.menuRestoreHidden) {
+                model.settings.hiddenRepos.removeAll()
             }
         }
         // A place to fall back on for anyone for whom dragging the panel does not work.
@@ -115,7 +143,7 @@ final class GlassPanel {
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
-        window.isMovableByWindowBackground = true
+        window.isMovableByWindowBackground = !model.settings.isLocked
         window.isExcludedFromWindowsMenu = true
         window.animationBehavior = .none
         window.becomesKeyOnlyIfNeeded = true
@@ -173,6 +201,7 @@ final class GlassPanel {
 
     /// Keeps the top left corner where it is, so a panel hangs from where it was put.
     func fit() {
+        window.isMovableByWindowBackground = !model.settings.isLocked
         let size = RepoWidgetView.panelSize(
             for: model.state,
             selection: model.settings.selection,

@@ -14,6 +14,22 @@ struct PanelSettingsView: View {
             }
             Section(Strings.settingsRepos) {
                 Stepper(Strings.settingsRepoLimit(model.settings.limit), value: $model.settings.limit, in: RepoSelection.limitRange)
+                Picker(Strings.menuSortBy, selection: $model.settings.sortOrder) {
+                    ForEach(RepoSortOrder.allCases, id: \.self) { order in
+                        Text(Strings.sortOrder(order)).tag(order)
+                    }
+                }
+                Toggle(Strings.menuShowForks, isOn: $model.settings.includeForks)
+                if !model.settings.hiddenRepos.isEmpty {
+                    HStack {
+                        Text(Strings.settingsHiddenRepos(model.settings.hiddenRepos.count))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(Strings.menuRestoreHidden) {
+                            model.settings.hiddenRepos.removeAll()
+                        }
+                    }
+                }
             }
             Section(Strings.settingsPanel) {
                 Picker(Strings.menuSize, selection: $model.settings.size) {
@@ -21,6 +37,7 @@ struct PanelSettingsView: View {
                         Text(Strings.panelSize(size)).tag(size)
                     }
                 }
+                Toggle(Strings.menuLockPosition, isOn: $model.settings.isLocked)
             }
             Section {
                 Text(Strings.settingsNote)

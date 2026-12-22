@@ -7,12 +7,61 @@ public struct AccountSnapshot: Codable, Equatable, Sendable {
     public let fetchedAt: Date
     /// The account's profile picture as PNG data, once one has been downloaded.
     public var avatarPNG: Data?
+    /// When the profile picture was last downloaded, so it refreshes periodically.
+    public var avatarFetchedAt: Date?
+    /// Positive or negative star changes per repository compared to the previous snapshot.
+    public var starDeltas: [String: Int]
 
-    public init(username: String, repos: [Repo], fetchedAt: Date, avatarPNG: Data? = nil) {
+    public init(
+        username: String,
+        repos: [Repo],
+        fetchedAt: Date,
+        avatarPNG: Data? = nil,
+        avatarFetchedAt: Date? = nil,
+        starDeltas: [String: Int] = [:]
+    ) {
         self.username = username
         self.repos = repos
         self.fetchedAt = fetchedAt
         self.avatarPNG = avatarPNG
+        self.avatarFetchedAt = avatarFetchedAt
+        self.starDeltas = starDeltas
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case username, repos, fetchedAt, avatarPNG, avatarFetchedAt, starDeltas
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        username = try container.decode(String.self, forKey: .username)
+        repos = try container.decode([Repo].self, forKey: .repos)
+        fetchedAt = try container.decode(Date.self, forKey: .fetchedAt)
+        avatarPNG = try container.decodeIfPresent(Data.self, forKey: .avatarPNG)
+        avatarFetchedAt = try container.decodeIfPresent(Date.self, forKey: .avatarFetchedAt)
+        starDeltas = try container.decodeIfPresent([String: Int].self, forKey: .starDeltas) ?? [:]
+    }
+
+    public var totalStarDelta: Int {
+        starDeltas.values.reduce(0, +)
+    }
+
+    public var profileURL: URL? {
+        URL(string: "https://github.com/\(username)")
+    }
+
+    public static func computeStarDeltas(previous: AccountSnapshot?, current: [Repo]) -> [String: Int] {
+        guard let previous else { return [:] }
+        let prevByName = Dictionary(uniqueKeysWithValues: previous.repos.map { ($0.name, $0.stars) })
+        var deltas: [String: Int] = [:]
+        for repo in current {
+            guard let oldStars = prevByName[repo.name] else { continue }
+            let diff = repo.stars - oldStars
+            if diff != 0 {
+                deltas[repo.name] = diff
+            }
+        }
+        return deltas
     }
 }
 

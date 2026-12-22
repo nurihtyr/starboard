@@ -45,42 +45,121 @@ public struct Failure: Equatable, Sendable {
     }
 }
 
-/// Fetches an account's repositories, reusing the last snapshot when GitHub cannot be reached.
+/// Coordinates concurrent fetches and rate-limit backoff per normalized username.
+private actor AccountFetchCoordinator {
+    private var inFlight: [String: Task<AccountState, Never>] = [:]
+    private var rateLimitReset: Date?
+
+    func currentRateLimitReset(now: Date) -> Date? {
+        guard let reset = rateLimitReset else { return nil }
+        if now >= reset {
+            rateLimitReset = nil
+            return nil
+        }
+        return reset
+    }
+
+    func recordRateLimit(until reset: Date) {
+        rateLimitReset = reset
+    }
+
+    func clearRateLimit() {
+        rateLimitReset = nil
+    }
+
+    func run(username: String, operation: @escaping @Sendable () async -> AccountState) async -> AccountState {
+        if let existing = inFlight[username] {
+            return await existing.value
+        }
+        let task = Task { await operation() }
+        inFlight[username] = task
+        let result = await task.value
+        inFlight.removeValue(forKey: username)
+        return result
+    }
+}
+
+/// Fetches an account's repositories, coalescing duplicate requests, respecting rate-limit
+/// backoff, refreshing avatars periodically, and reusing the last snapshot offline.
 public struct AccountLoader: Sendable {
+    public static let defaultAvatarTTL: TimeInterval = 24 * 60 * 60
+
     private let client: GitHubClient
     private let store: any SnapshotStore
     private let now: @Sendable () -> Date
+    private let avatarTTL: TimeInterval
+    private let coordinator = AccountFetchCoordinator()
 
     public init(
         client: GitHubClient = .production,
         store: any SnapshotStore = UserDefaultsSnapshotStore(),
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        avatarTTL: TimeInterval = defaultAvatarTTL
     ) {
         self.client = client
         self.store = store
         self.now = now
+        self.avatarTTL = avatarTTL
     }
 
     public func state(username raw: String) async -> AccountState {
         guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .unconfigured }
+        guard let normalized = try? GitHubClient.username(from: raw) else {
+            return .failed(Failure(reason: .invalidUsername))
+        }
 
+        let currentTime = now()
+        if let reset = await coordinator.currentRateLimitReset(now: currentTime) {
+            if let cached = store.snapshot(forUsername: normalized) {
+                return .ready(cached, isStale: true)
+            }
+            return .failed(Failure(reason: .rateLimited, retryAt: reset))
+        }
+
+        return await coordinator.run(username: normalized) {
+            await self.performFetch(raw: raw, username: normalized)
+        }
+    }
+
+    private func performFetch(raw: String, username: String) async -> AccountState {
         do {
             let repos = try await client.publicRepos(username: raw)
-            let username = try GitHubClient.username(from: raw)
-            var snapshot = AccountSnapshot(username: username, repos: repos, fetchedAt: now())
-            // A profile picture rarely changes, so it is only downloaded when no snapshot carries one yet.
-            snapshot.avatarPNG = store.snapshot(forUsername: username)?.avatarPNG
-            if snapshot.avatarPNG == nil {
-                snapshot.avatarPNG = await client.avatar(username: username)
+            await coordinator.clearRateLimit()
+            let fetchedAt = now()
+            let previous = store.snapshot(forUsername: username)
+            let deltas = AccountSnapshot.computeStarDeltas(previous: previous, current: repos)
+            var snapshot = AccountSnapshot(
+                username: username,
+                repos: repos,
+                fetchedAt: fetchedAt,
+                starDeltas: deltas
+            )
+
+            // Keep existing avatar until its TTL expires so profile changes eventually appear
+            // without re-downloading on every 15-minute poll.
+            let avatarAge = previous?.avatarFetchedAt.map { fetchedAt.timeIntervalSince($0) }
+            let avatarIsFresh = previous?.avatarPNG != nil
+                && (avatarAge == nil || (avatarAge ?? 0) < avatarTTL)
+            if avatarIsFresh {
+                snapshot.avatarPNG = previous?.avatarPNG
+                snapshot.avatarFetchedAt = previous?.avatarFetchedAt
+            } else if let downloaded = await client.avatar(username: username) {
+                snapshot.avatarPNG = downloaded
+                snapshot.avatarFetchedAt = fetchedAt
+            } else {
+                snapshot.avatarPNG = previous?.avatarPNG
+                snapshot.avatarFetchedAt = previous?.avatarFetchedAt
             }
+
             store.save(snapshot)
             return .ready(snapshot, isStale: false)
         } catch {
             let failure = Failure(error as? GitHubError ?? .badResponse)
+            if failure.reason == .rateLimited, let reset = failure.retryAt {
+                await coordinator.recordRateLimit(until: reset)
+            }
             // A missing account is a fact worth showing; a dropped connection is not.
-            if failure.isTransient,
-               let username = try? GitHubClient.username(from: raw),
-               let cached = store.snapshot(forUsername: username) {
+            if failure.isTransient, let cached = store.snapshot(forUsername: username) {
                 return .ready(cached, isStale: true)
             }
             return .failed(failure)

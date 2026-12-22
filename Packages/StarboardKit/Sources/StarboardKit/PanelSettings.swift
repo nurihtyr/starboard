@@ -19,22 +19,57 @@ public struct PanelSettings: Codable, Equatable, Identifiable, Sendable {
     public var username: String
     public var limit: Int
     public var size: Size
+    public var includeForks: Bool
+    public var sortOrder: RepoSortOrder
+    public var hiddenRepos: Set<String>
+    public var isLocked: Bool
 
     public init(
         id: UUID = UUID(),
         username: String = "",
         limit: Int = RepoSelection().limit,
-        size: Size = .large
+        size: Size = .large,
+        includeForks: Bool = true,
+        sortOrder: RepoSortOrder = .stars,
+        hiddenRepos: Set<String> = [],
+        isLocked: Bool = false
     ) {
         self.id = id
         self.username = username
         self.limit = RepoSelection(limit: limit).limit
         self.size = size
+        self.includeForks = includeForks
+        self.sortOrder = sortOrder
+        self.hiddenRepos = hiddenRepos
+        self.isLocked = isLocked
     }
 
-    /// How many of the account's repositories the panel lists.
+    private enum CodingKeys: String, CodingKey {
+        case id, username, limit, size, includeForks, sortOrder, hiddenRepos, isLocked
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        username = try container.decode(String.self, forKey: .username)
+        let rawLimit = try container.decode(Int.self, forKey: .limit)
+        limit = RepoSelection(limit: rawLimit).limit
+        size = try container.decode(Size.self, forKey: .size)
+        // Older versions stored `includeForks: false` before ignoring it; default to true only when absent.
+        includeForks = try container.decodeIfPresent(Bool.self, forKey: .includeForks) ?? true
+        sortOrder = try container.decodeIfPresent(RepoSortOrder.self, forKey: .sortOrder) ?? .stars
+        hiddenRepos = try container.decodeIfPresent(Set<String>.self, forKey: .hiddenRepos) ?? []
+        isLocked = try container.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
+    }
+
+    /// How many of the account's repositories the panel lists, and how it orders/filters them.
     public var selection: RepoSelection {
-        RepoSelection(limit: limit)
+        RepoSelection(
+            limit: limit,
+            includeForks: includeForks,
+            sortOrder: sortOrder,
+            hiddenRepos: hiddenRepos
+        )
     }
 }
 
@@ -47,7 +82,6 @@ public final class PanelStore: @unchecked Sendable {
     }
 
     public func load() -> [PanelSettings] {
-        // A setting an earlier version kept, such as whether to list forks, is simply ignored.
         guard let data = defaults.data(forKey: Self.key) else { return [] }
         return (try? JSONDecoder().decode([PanelSettings].self, from: data)) ?? []
     }

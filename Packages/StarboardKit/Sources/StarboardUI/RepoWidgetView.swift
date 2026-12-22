@@ -14,12 +14,21 @@ public struct RepoWidgetView: View {
     private let family: WidgetFamily
     /// What to tell the user to do before any account is chosen.
     private let editHint: String
+    /// Optional action invoked when the user hides a repo row from the context menu.
+    private let onHideRepo: ((String) -> Void)?
 
-    public init(state: AccountState, selection: RepoSelection, family: WidgetFamily, editHint: String) {
+    public init(
+        state: AccountState,
+        selection: RepoSelection,
+        family: WidgetFamily,
+        editHint: String,
+        onHideRepo: ((String) -> Void)? = nil
+    ) {
         self.state = state
         self.selection = selection
         self.family = family
         self.editHint = editHint
+        self.onHideRepo = onHideRepo
     }
 
     /// The size of a panel showing this state. Its height follows the number of rows: six rows fill
@@ -50,7 +59,13 @@ public struct RepoWidgetView: View {
             case .unconfigured:
                 MessageView(symbol: "square.and.pencil", text: editHint)
             case .ready(let snapshot, let isStale):
-                AccountView(snapshot: snapshot, selection: selection, isStale: isStale, family: family)
+                AccountView(
+                    snapshot: snapshot,
+                    selection: selection,
+                    isStale: isStale,
+                    family: family,
+                    onHideRepo: onHideRepo
+                )
             case .failed(let failure):
                 MessageView(symbol: "exclamationmark.triangle", text: Strings.failure(failure))
             }
@@ -128,6 +143,7 @@ private struct AccountView: View {
     let selection: RepoSelection
     let isStale: Bool
     let family: WidgetFamily
+    let onHideRepo: ((String) -> Void)?
 
     private var measures: PanelMeasures { PanelMeasures(family: family) }
 
@@ -201,41 +217,59 @@ private struct AccountView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: isLarge ? 6 : 0) {
-            HStack(spacing: isSmall ? 4 : 6) {
-                AvatarView(snapshot: snapshot, size: measures.avatarSize)
-                Text(verbatim: "@\(snapshot.username)")
-                    .font(isSmall ? .caption.weight(.semibold) : .headline)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if isStale {
-                    Image(systemName: "clock")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel(Strings.staleLabel)
+        let profileContent = HStack(spacing: isSmall ? 4 : 6) {
+            AvatarView(snapshot: snapshot, size: measures.avatarSize)
+            Text(verbatim: "@\(snapshot.username)")
+                .font(isSmall ? .caption.weight(.semibold) : .headline)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if isStale {
+                Image(systemName: "clock")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(Strings.staleLabel)
+            }
+            Spacer(minLength: isSmall ? 4 : 8)
+            if !isSmall, snapshot.totalStarDelta > 0 {
+                DeltaBadge(delta: snapshot.totalStarDelta)
+                    .fixedSize()
+            }
+            // The total always shows in full; a long name gives way first.
+            CountLabel(
+                value: totalStars,
+                symbol: "star.fill",
+                font: isSmall ? .caption.weight(.bold) : .system(.title3, design: .rounded).weight(.bold),
+                symbolSize: isSmall ? 9 : 11,
+                short: isSmall
+            )
+            .fixedSize()
+            .layoutPriority(1)
+        }
+
+        return VStack(alignment: .leading, spacing: isLarge ? 6 : 0) {
+            Group {
+                if let profileURL = snapshot.profileURL {
+                    RepoLink(url: profileURL) { profileContent }
+                } else {
+                    profileContent
                 }
-                Spacer(minLength: isSmall ? 4 : 8)
-                // The total always shows in full; a long name gives way first.
-                CountLabel(
-                    value: totalStars,
-                    symbol: "star.fill",
-                    font: isSmall ? .caption.weight(.bold) : .system(.title3, design: .rounded).weight(.bold),
-                    symbolSize: isSmall ? 9 : 11,
-                    short: isSmall
-                )
-                .fixedSize()
-                .layoutPriority(1)
             }
             .padding(.horizontal, isSmall ? 6 : 8)
             .padding(.vertical, measures.avatarPadding)
             .modifier(GlassCapsule(strength: (dark: 0.16, light: 0.08)))
+            .help(isStale ? Strings.staleLabel : Strings.updatedLabel(snapshot.fetchedAt))
 
             if isLarge {
-                Text(Strings.summary(repoCount: ranked.count, forks: totalForks))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .padding(.leading, 8)
+                HStack(spacing: 6) {
+                    Text(Strings.summary(repoCount: ranked.count, forks: totalForks))
+                    Spacer(minLength: 4)
+                    Text(snapshot.fetchedAt.formatted(date: .omitted, time: .shortened))
+                        .monospacedDigit()
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, 8)
             }
         }
         .padding(.bottom, measures.headerPadding)
@@ -243,15 +277,27 @@ private struct AccountView: View {
 
     /// Each cell opens the repository. A link tints its label blue, so the cells draw themselves instead.
     private func row(_ repo: Repo, rank: Int) -> some View {
-        GridRow {
+        let rowDelta = snapshot.starDeltas[repo.name] ?? 0
+        return GridRow {
             RankLabel(rank: rank, diameter: rankDiameter, textSize: rankTextSize)
             RepoLink(url: repo.url) {
-                Text(verbatim: repo.name)
-                    .font(rowFont)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    // The name takes whatever the counts leave, so they line up at the right edge.
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 4) {
+                    Text(verbatim: repo.name)
+                        .font(rowFont)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if !isSmall, rowDelta > 0 {
+                        DeltaBadge(delta: rowDelta)
+                            .fixedSize()
+                    }
+                }
+                // The name takes whatever the counts leave, so they line up at the right edge.
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contextMenu {
+                if let onHideRepo {
+                    Button(Strings.menuHideRepo) { onHideRepo(repo.name) }
+                }
             }
             RepoLink(url: repo.url) { CountLabel(value: repo.stars, symbol: "star.fill", font: countFont, symbolSize: symbolSize, short: isSmall) }
                 .gridColumnAlignment(.trailing)
@@ -274,6 +320,36 @@ private struct RepoLink<Content: View>: View {
     }
 }
 
+/// Caches decoded avatar images in memory so redraws never re-decode PNG bytes.
+@MainActor
+private final class AvatarImageCache {
+    static let shared = AvatarImageCache()
+    private let cache = NSCache<NSString, NSImage>()
+
+    func image(username: String, data: Data?) -> NSImage? {
+        guard let data, !data.isEmpty else { return nil }
+        let key = "\(username)|\(data.count)|\(data.hashValue)" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let decoded = NSImage(data: data) else { return nil }
+        cache.setObject(decoded, forKey: key)
+        return decoded
+    }
+}
+
+private struct DeltaBadge: View {
+    let delta: Int
+
+    var body: some View {
+        Text(verbatim: "+\(delta.formatted())")
+            .font(.system(size: 9, weight: .bold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(.green)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(.green.opacity(0.16), in: Capsule())
+    }
+}
+
 /// The account's profile picture, or its initial when the picture could not be downloaded.
 private struct AvatarView: View {
     let snapshot: AccountSnapshot
@@ -282,7 +358,7 @@ private struct AvatarView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        if let image = snapshot.avatarPNG.flatMap({ NSImage(data: $0) }) {
+        if let image = AvatarImageCache.shared.image(username: snapshot.username, data: snapshot.avatarPNG) {
             Image(nsImage: image)
                 .resizable()
                 .scaledToFill()

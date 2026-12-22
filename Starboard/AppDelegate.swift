@@ -8,9 +8,11 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let store = PanelStore()
     private let loader = AccountLoader()
+    private let updateChecker = UpdateChecker()
     private var panels: [GlassPanel] = []
     private var settingsWindows: [UUID: NSWindow] = [:]
     private var statusItem: NSStatusItem?
+    private var refreshTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let saved = store.load()
@@ -39,6 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // GitHub lets anonymous clients make 60 requests an hour, so asking more often is pointless.
         let timer = Timer(timeInterval: 15 * 60, target: self, selector: #selector(refreshAll), userInfo: nil, repeats: true)
         RunLoop.main.add(timer, forMode: .default)
+        refreshTimer = timer
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        refreshTimer?.invalidate()
+        refreshTimer = nil
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
@@ -189,6 +197,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func checkForUpdates() {
+        let rawVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.0"
+        let current = StarboardVersion(rawVersion) ?? StarboardVersion(major: 1, minor: 0, patch: 0)
+        Task {
+            let outcome = await updateChecker.check(currentVersion: current)
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            switch outcome {
+            case .upToDate:
+                alert.messageText = Strings.updateUpToDateTitle
+                alert.informativeText = Strings.updateUpToDateBody(current.displayString)
+                alert.addButton(withTitle: Strings.ok)
+                alert.runModal()
+            case .noReleaseYet:
+                alert.messageText = Strings.updateNoneYetTitle
+                alert.informativeText = Strings.updateNoneYetBody
+                alert.addButton(withTitle: Strings.ok)
+                alert.runModal()
+            case .updateAvailable(let release):
+                alert.messageText = Strings.updateAvailableTitle(release.tagName)
+                alert.informativeText = Strings.updateAvailableBody(
+                    current: current.displayString,
+                    latest: release.tagName
+                )
+                alert.addButton(withTitle: Strings.updateOpenRelease)
+                alert.addButton(withTitle: Strings.cancel)
+                if alert.runModal() == .alertFirstButtonReturn {
+                    NSWorkspace.shared.open(release.htmlURL)
+                }
+            case .failed(let reason):
+                alert.messageText = Strings.updateFailedTitle
+                alert.informativeText = reason
+                alert.addButton(withTitle: Strings.ok)
+                alert.runModal()
+            }
+        }
+    }
+
     @objc private func quit() {
         NSApp.terminate(nil)
     }
@@ -217,6 +263,7 @@ extension AppDelegate: NSMenuDelegate {
         let atLogin = item(Strings.menuOpenAtLogin, #selector(toggleOpenAtLogin))
         atLogin.state = openAtLogin ? .on : .off
         menu.addItem(atLogin)
+        menu.addItem(item(Strings.menuCheckForUpdates, #selector(checkForUpdates)))
         menu.addItem(.separator())
         menu.addItem(item(Strings.menuQuit, #selector(quit)))
     }

@@ -18,6 +18,11 @@ public enum Strings {
 
     public static var staleLabel: String { pick("Sayılar eski, GitHub'a ulaşılamadı", "Numbers are stale, GitHub was unreachable") }
 
+    public static func updatedLabel(_ date: Date) -> String {
+        let time = date.formatted(date: .omitted, time: .shortened)
+        return pick("Güncellendi: \(time)", "Updated \(time)")
+    }
+
     public static func repoCount(_ count: Int) -> String {
         pick("\(count.formatted()) depo", count == 1 ? "1 repo" : "\(count.formatted()) repos")
     }
@@ -77,7 +82,42 @@ public enum Strings {
     public static var menuNewPanel: String { pick("Yeni Panel", "New Panel") }
     public static var menuRemovePanel: String { pick("Paneli Kaldır", "Remove Panel") }
     public static var menuOpenAtLogin: String { pick("Girişte Aç", "Open at Login") }
+    public static var menuCheckForUpdates: String { pick("Güncellemeleri Denetle…", "Check for Updates…") }
     public static var menuQuit: String { pick("Starboard'dan Çık", "Quit Starboard") }
+
+    public static var menuLockPosition: String { pick("Konumu Kilitle", "Lock Position") }
+    public static var menuUnlockPosition: String { pick("Kilidi Aç", "Unlock Position") }
+    public static var menuShowForks: String { pick("Fork'ları Göster", "Show Forks") }
+    public static var menuSortBy: String { pick("Sıralama", "Sort by") }
+    public static var menuHideRepo: String { pick("Depoyu Gizle", "Hide Repo") }
+    public static var menuRestoreHidden: String { pick("Gizli Depoları Göster", "Show Hidden Repos") }
+
+    public static func sortOrder(_ order: RepoSortOrder) -> String {
+        switch order {
+        case .stars: pick("Yıldız", "Stars")
+        case .forks: pick("Fork", "Forks")
+        case .name: pick("İsim", "Name")
+        }
+    }
+
+    public static var updateUpToDateTitle: String { pick("Starboard güncel", "Starboard is up to date") }
+    public static func updateUpToDateBody(_ version: String) -> String {
+        pick("En güncel sürüm yüklü (\(version)).", "You have the latest version (\(version)).")
+    }
+    public static var updateNoneYetTitle: String { pick("Henüz sürüm yok", "No releases yet") }
+    public static var updateNoneYetBody: String {
+        pick("GitHub'da henüz yayınlanmış bir Starboard sürümü bulunmuyor.", "There is no published Starboard release on GitHub yet.")
+    }
+    public static func updateAvailableTitle(_ tag: String) -> String {
+        pick("Yeni sürüm var: \(tag)", "Update available: \(tag)")
+    }
+    public static func updateAvailableBody(current: String, latest: String) -> String {
+        pick("Yüklü sürüm: \(current). İndirmek için sürüm sayfasını açabilirsin.", "Installed version: \(current). Open the release page to download \(latest).")
+    }
+    public static var updateOpenRelease: String { pick("Sürüm Sayfasını Aç", "Open Release Page") }
+    public static var updateFailedTitle: String { pick("Güncelleme kontrolü başarısız", "Update check failed") }
+    public static var ok: String { pick("Tamam", "OK") }
+    public static var cancel: String { pick("Vazgeç", "Cancel") }
 
     public static var menuAbout: String { pick("Starboard Hakkında", "About Starboard") }
     public static var menuHide: String { pick("Starboard'ı Gizle", "Hide Starboard") }
@@ -101,6 +141,9 @@ public enum Strings {
     public static var settingsUsername: String { pick("GitHub kullanıcı adı", "GitHub username") }
     public static var settingsRepos: String { pick("Depolar", "Repositories") }
     public static var settingsPanel: String { pick("Panel", "Panel") }
+    public static func settingsHiddenRepos(_ count: Int) -> String {
+        pick("Gizli depo: \(count.formatted())", "Hidden repos: \(count.formatted())")
+    }
 
     public static func settingsRepoLimit(_ limit: Int) -> String {
         pick("Gösterilecek depo: \(limit.formatted())", "Repos to show: \(limit.formatted())")
